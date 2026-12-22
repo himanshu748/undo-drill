@@ -1,0 +1,25 @@
+{
+  "name": "undo-drill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An Omega crew for rehearsing safe undos of recent changes.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0 <23"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm test && npm run typecheck"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "latest",
+    "@future-agi/omega-memory": "latest",
+    "@future-agi/omega-sdk": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}
