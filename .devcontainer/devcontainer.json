@@ -1,0 +1,14 @@
+{
+  "name": "undo-drill",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:22",
+  "features": { "ghcr.io/devcontainers/features/github-cli:1": {} },
+  "customizations": {
+    "codespaces": {
+      "repositories": {
+        "himanshu748/undo-drill-range": {
+          "permissions": { "contents": "write", "pull_requests": "write" }
+        }
+      }
+    }
+  }
+}
