@@ -20,6 +20,7 @@ async function verify(tree: string): Promise<Rehearsal> {
 }
 
 async function revert(tree: string, sha: string): Promise<Rehearsal> {
+  if (!/^[0-9a-f]{7,64}$/i.test(sha)) throw new TypeError("Expected a commit ID");
   const parents = await git(tree, ["show", "--no-patch", "--format=%P", sha, "--"]);
   const mainline = parents.trim().includes(" ") ? ["-m", "1"] : [];
   const result = await run(tree, "git", ["revert", "--no-commit", ...mainline, sha]);
@@ -53,4 +54,4 @@ export function rehearse(repo: string, sha: string): Promise<Rehearsal> {
   return withRehearsal(repo, sha, async (_tree, result) => result);
 }
 
-export const rehearser = { name: "Rehearser", steps: ["rehearse"], rehearse, withRehearsal } as const;
+export const rehearser = { name: "Rehearser", steps: ["rehearse"], rehearse, withRehearsal, revert } as const;

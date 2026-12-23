@@ -5,10 +5,11 @@ export interface Change {
   readonly filesTouched: number;
 }
 
-export async function pick(repo: string): Promise<Change[]> {
+export async function pick(repo: string, base = "refs/heads/main"): Promise<Change[]> {
+  if (base !== "refs/heads/main" && !/^[a-f0-9]{40,64}$/.test(base)) throw new TypeError("Expected main commit");
   const history = await git(repo, [
     "log", "--first-parent", "--max-count=40", "--diff-merges=first-parent", "--root",
-    "--format=%x00%H", "--name-only", "-z", "refs/heads/main", "--",
+    "--format=%x00%H", "--name-only", "-z", base, "--",
   ]);
   if (!history) return [];
 

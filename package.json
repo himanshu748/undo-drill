@@ -9,7 +9,9 @@
     "node": ">=22.6.0 <23"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "night": "node --experimental-strip-types --experimental-sqlite src/night.ts",
+    "plug-test": "node --experimental-strip-types --experimental-sqlite --test test/plug.test.ts",
+    "test": "node --experimental-strip-types --experimental-sqlite --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "verify": "npm test && npm run typecheck"
   },

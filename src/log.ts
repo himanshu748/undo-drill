@@ -6,12 +6,10 @@ import { verdicts, type Agent, type Step } from "./types.ts";
 const results = ["started", "passed", "failed", "skipped", "timed out", ...verdicts] as const;
 const istOffsetMs = 330 * 60_000;
 
-export interface LogEvent {
-  readonly agent: Agent["name"];
-  readonly change: string | null;
-  readonly step: Step;
-  readonly result: (typeof results)[number];
-}
+export type LogEvent = { readonly change: string | null } & (
+  | { readonly agent: Agent["name"]; readonly step: Step; readonly result: (typeof results)[number] }
+  | { readonly agent: "Supervisor"; readonly step: "night"; readonly result: "heartbeat" | `resumed from step ${number} of ${number}` }
+);
 
 interface LogOptions {
   readonly directory?: string;
@@ -21,9 +19,15 @@ interface LogOptions {
 
 // Only log known fields and outcomes, never commit text, tool output or environment data.
 function logRecord({ agent, change, step, result }: LogEvent, at: Date) {
-  const owner = crew.find((member) => member.name === agent);
-  if (!owner?.steps.some((name) => name === step) || !results.includes(result)) {
-    throw new TypeError("Unknown agent, step or result");
+  if (agent === "Supervisor") {
+    if (step !== "night" || typeof result !== "string" || !/^(heartbeat|resumed from step \d+ of \d+)$/.test(result)) {
+      throw new TypeError("Unknown supervisor event");
+    }
+  } else {
+    const owner = crew.find((member) => member.name === agent);
+    if (!owner?.steps.some((name) => name === step) || !results.includes(result)) {
+      throw new TypeError("Unknown agent, step or result");
+    }
   }
   if (change !== null && (typeof change !== "string" || !/^[0-9a-f]{7,64}$/i.test(change))) {
     throw new TypeError("Expected a commit ID or null for a run-wide event");

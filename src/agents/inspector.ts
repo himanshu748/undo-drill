@@ -14,7 +14,7 @@ type Retest =
   | { status: "failed"; reason: string; output: string }
   | { status: "not checked"; reason: string };
 
-async function snapshotTree(tree: string) {
+export async function snapshotTree(tree: string) {
   await git(tree, ["add", "-A", "--"]);
   return (await git(tree, ["write-tree"])).trim();
 }
@@ -38,44 +38,95 @@ export async function retest(tree: string, sha: string, base: string, install = 
   return { status: "passed", snapshot };
 }
 
-async function inspectTree(tree: string, sha: string, rehearsal: Rehearsal, options: PollOptions): Promise<Inspection> {
-  if (rehearsal.status === "not checked") {
-    return { verdict: "Not checked", attempts: 0, reason: `${rehearsal.step} unavailable` };
-  }
-  const base = (await git(tree, ["rev-parse", "HEAD"])).trim();
-  let attempts = 0;
-  let problem: Problem | undefined = rehearsal.status === "passed" ? undefined : rehearsal;
-  let reason = rehearsal.status === "conflict" ? "Revert conflict" : "Verification failed";
-  let pr: PullRequest | undefined;
-  const stop = (verdict: "Not safe" | "Not checked", why: string): Inspection =>
-    ({ verdict, attempts, reason: why, ...(pr && { pr }) });
+// Everything needed to continue an inspection, apart from the pinned Git objects.
+export interface InspectionState {
+  attempts: number;
+  install?: boolean;
+  problem?: Problem;
+  reason?: string;
+  snapshot?: string;
+  pr?: PullRequest;
+  result?: Inspection;
+}
 
-  while (attempts < fixer.maxAttempts) {
-    if (problem) {
-      attempts++;
-      const outcome = await fixer.fix(tree, sha, problem);
-      if (outcome === "not checked") return stop("Not checked", "Tirion unavailable or timed out");
-      if (outcome === "failed") continue;
-    }
-    const result = await retest(tree, sha, base, rehearsal.status === "conflict");
-    if (result.status === "not checked") return stop("Not checked", result.reason);
-    if (result.status === "failed") {
-      reason = result.reason;
-      problem = result;
-      continue;
-    }
-    try {
-      pr = await openDraft(tree, sha, base, result.snapshot, pr?.head);
-    } catch {
-      return stop("Not checked", "Range push or draft PR unavailable");
-    }
-    const gate = await readGate(tree, pr, options);
-    if (gate === "not checked") return stop("Not checked", "No SonarQube gate result");
-    if (gate === "passed") return { verdict: attempts ? "Repaired" : "Ready", attempts, pr };
-    reason = "SonarQube gate failed";
-    problem = { status: "failed", output: reason };
+export function inspectionSteps(tree: string, sha: string, base: string, state: InspectionState, options: PollOptions = {}) {
+  function stop(reason: string, verdict: "Not safe" | "Not checked" = "Not checked") {
+    const { attempts, pr } = state;
+    state.result = { verdict, attempts, reason, ...(pr && { pr }) };
+    return "failed" as const;
   }
-  return stop("Not safe", reason);
+
+  function failed(problem: Problem, reason: string) {
+    if (state.attempts >= fixer.maxAttempts) return stop(reason, "Not safe");
+    state.problem = problem.status === "failed" ? { status: "failed", output: problem.output.slice(-12_000) } : problem;
+    state.reason = reason;
+    return "failed" as const;
+  }
+
+  function rehearsed(result: Rehearsal): "passed" | "failed" {
+    if (result.status === "not checked") return stop(`${result.step} unavailable`);
+    if (result.status === "passed") return "passed";
+    state.install = result.status === "conflict";
+    return failed(result, state.install ? "Revert conflict" : "Verification failed");
+  }
+
+  type Outcome = Promise<"passed" | "failed" | "skipped">;
+
+  async function fix(): Outcome {
+    if (state.result || !state.problem) return "skipped";
+    state.attempts++;
+    const outcome = await fixer.fix(tree, sha, state.problem);
+    if (outcome === "not checked") return stop("Tirion unavailable or timed out");
+    if (outcome === "failed") return failed(state.problem, state.reason!);
+    delete state.problem;
+    return "passed";
+  }
+
+  async function verify(): Outcome {
+    if (state.result || state.problem) return "skipped";
+    const result = await retest(tree, sha, base, state.install);
+    if (result.status === "not checked") return stop(result.reason);
+    if (result.status === "failed") return failed(result, result.reason);
+    state.snapshot = result.snapshot;
+    return "passed";
+  }
+
+  async function draft(): Outcome {
+    if (state.result || state.problem) return "skipped";
+    try {
+      state.pr = await openDraft(tree, sha, base, state.snapshot!, state.pr?.head);
+      return "passed";
+    } catch {
+      return stop("Range push or draft PR unavailable");
+    }
+  }
+
+  async function gate(): Outcome {
+    if (state.result || state.problem) return "skipped";
+    const pr = state.pr!;
+    const gate = await readGate(tree, pr, options);
+    if (gate === "not checked") return stop("No SonarQube gate result");
+    if (gate === "failed") return failed({ status: "failed", output: "SonarQube gate failed" }, "SonarQube gate failed");
+    const { attempts } = state;
+    state.result = { verdict: attempts ? "Repaired" : "Ready", attempts, pr };
+    return "passed";
+  }
+
+  return { rehearsed, fix, verify, draft, gate, stop };
+}
+
+async function inspectTree(tree: string, sha: string, rehearsal: Rehearsal, options: PollOptions): Promise<Inspection> {
+  const base = (await git(tree, ["rev-parse", "HEAD"])).trim();
+  const state: InspectionState = { attempts: 0 };
+  const steps = inspectionSteps(tree, sha, base, state, options);
+  steps.rehearsed(rehearsal);
+  while (!state.result) {
+    await steps.fix();
+    await steps.verify();
+    await steps.draft();
+    await steps.gate();
+  }
+  return state.result;
 }
 
 export async function inspect(repo: string, sha: string, options: PollOptions = {}): Promise<Inspection> {
