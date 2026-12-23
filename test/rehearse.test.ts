@@ -4,13 +4,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { systemGit } from "./git.ts";
 import { captain } from "../src/agents/captain.ts";
 import { rehearser } from "../src/agents/rehearser.ts";
 
 function repository(t: TestContext) {
   const repo = mkdtempSync(join(tmpdir(), "undo drill repo-"));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const git = (...args: string[]) => execFileSync(systemGit, args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Drill Test");
   git("config", "user.email", "drill@example.invalid");
@@ -64,7 +65,7 @@ test("Captain ranks only the latest 40 main changes, newest first on ties", asyn
 
   assert.deepEqual(await captain.pick(repo), [
     { sha: large, filesTouched: 2 },
-    ...small.reverse().map((sha) => ({ sha, filesTouched: 1 })),
+    ...small.toReversed().map((sha) => ({ sha, filesTouched: 1 })),
     { sha: empty, filesTouched: 0 },
   ]);
 });

@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { writeLog } from "./log.ts";
+import { reporter } from "./agents/reporter.ts";
+import { plainVersion, writeLog } from "./log.ts";
 import { openStore } from "./store.ts";
 import { runChange } from "./workflow.ts";
 
@@ -15,7 +16,9 @@ async function night(interval: number) {
   const running: Promise<void>[] = [];
   const stop = new AbortController();
   try {
-    const jobs = await store.plan(repo);
+    const plan = await store.plan(repo);
+    if (!plan) return;
+    const { jobs, night } = plan;
     let last = store.lastStart(repo);
     for (const job of jobs) {
       // Resume in-flight changes immediately. Only new starts consume a slot.
@@ -29,6 +32,13 @@ async function night(interval: number) {
     }
     await Promise.all(running);
     stop.signal.throwIfAborted();
+    const event = { agent: reporter.name, change: null, step: "report" } as const;
+    writeLog({ ...event, result: "started" }, { directory });
+    await reporter.report(directory, store.morning(repo, night), () => {
+      writeLog({ ...event, result: plainVersion }, { directory });
+    });
+    store.reported(repo, night);
+    writeLog({ ...event, result: "passed" }, { directory });
   } finally {
     await Promise.allSettled(running);
     clearInterval(heartbeat);

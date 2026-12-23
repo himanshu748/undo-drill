@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { systemGit } from "./git.ts";
 import { inspector } from "../src/agents/inspector.ts";
 
 const remote = "git@github.com:fixture/undo-drill-range.git";
@@ -20,7 +21,7 @@ function fixture(t: TestContext) {
     rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(repo);
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const git = (...args: string[]) => execFileSync(systemGit, args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Drill Test");
   git("config", "user.email", "drill@example.invalid");

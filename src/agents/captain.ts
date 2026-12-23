@@ -1,3 +1,4 @@
+import { prioritize } from "../ask.ts";
 import { git } from "../commands.ts";
 
 export interface Change {
@@ -5,7 +6,7 @@ export interface Change {
   readonly filesTouched: number;
 }
 
-export async function pick(repo: string, base = "refs/heads/main"): Promise<Change[]> {
+export async function pick(repo: string, base = "refs/heads/main", onFallback?: () => void): Promise<Change[]> {
   if (base !== "refs/heads/main" && !/^[a-f0-9]{40,64}$/.test(base)) throw new TypeError("Expected main commit");
   const history = await git(repo, [
     "log", "--first-parent", "--max-count=40", "--diff-merges=first-parent", "--root",
@@ -21,7 +22,10 @@ export async function pick(repo: string, base = "refs/heads/main"): Promise<Chan
     return { sha, filesTouched: files.length };
   });
   // Stable sort keeps the newest change first on ties.
-  return changes.sort((a, b) => b.filesTouched - a.filesTouched);
+  changes.sort((a, b) => b.filesTouched - a.filesTouched);
+  if (!onFallback) return changes;
+  return prioritize("Captain", "Rank by undo risk, highest first. Wider changes are riskier; prefer earlier entries on ties.",
+    changes, onFallback);
 }
 
 export const captain = { name: "Captain", steps: ["pick"], pick } as const;

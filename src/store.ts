@@ -5,6 +5,8 @@ import type { AgentWorkflowCheckpoint } from "@future-agi/omega-core";
 import { captain } from "./agents/captain.ts";
 import type { InspectionState } from "./agents/inspector.ts";
 import { git } from "./commands.ts";
+import { plainVersion, writeLog } from "./log.ts";
+import type { MorningReport } from "./agents/reporter.ts";
 
 export interface Job {
   id: number;
@@ -23,6 +25,10 @@ export function openStore(directory: string) {
     PRAGMA locking_mode = EXCLUSIVE;
     PRAGMA synchronous = FULL;
     BEGIN EXCLUSIVE;
+    CREATE TABLE IF NOT EXISTS nights (
+      repo TEXT NOT NULL, night TEXT NOT NULL, restarts INTEGER NOT NULL DEFAULT 0,
+      reported INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(repo, night)
+    );
     CREATE TABLE IF NOT EXISTS drills (
       id INTEGER PRIMARY KEY, repo TEXT NOT NULL, night TEXT NOT NULL,
       sha TEXT NOT NULL, base TEXT NOT NULL, started INTEGER,
@@ -36,12 +42,12 @@ export function openStore(directory: string) {
     COMMIT;
   `);
 
-  function pending(repo: string): Job[] {
+  function pending(repo: string, night: string): Job[] {
     const rows = db.prepare(`
       SELECT d.id, d.sha, d.base, d.started, c.checkpoint, c.state FROM drills d
       LEFT JOIN checkpoints c ON c.id = (SELECT max(id) FROM checkpoints WHERE drill = d.id)
-      WHERE d.repo = ? AND c.phase IS NOT 'finished' ORDER BY d.id
-    `).all(repo);
+      WHERE d.repo = ? AND d.night = ? AND c.phase IS NOT 'finished' ORDER BY d.id
+    `).all(repo, night);
     return rows.map((row) => ({
       id: Number(row.id), sha: String(row.sha), base: String(row.base),
       started: row.started === null ? null : Number(row.started),
@@ -51,16 +57,33 @@ export function openStore(directory: string) {
   }
 
   async function plan(repo: string) {
-    const unfinished = pending(repo);
-    const night = new Date().toISOString().slice(0, 10);
-    if (unfinished.length || db.prepare("SELECT 1 FROM drills WHERE repo = ? AND night = ?").get(repo, night)) {
-      return unfinished;
+    const today = new Date().toISOString().slice(0, 10);
+    // Include pre-Reporter queues and interruptions after the final verdict but before publication.
+    const previous = db.prepare(`
+      SELECT night FROM nights WHERE repo = ? AND (reported = 0 OR night = ?)
+      UNION SELECT d.night FROM drills d
+      LEFT JOIN checkpoints c ON c.id = (SELECT max(id) FROM checkpoints WHERE drill = d.id)
+      WHERE d.repo = ? AND (d.night = ? OR c.phase IS NOT 'finished')
+      ORDER BY night LIMIT 1
+    `).get(repo, today, repo, today);
+    if (previous) {
+      const night = String(previous.night);
+      const jobs = pending(repo, night);
+      if (db.prepare("SELECT 1 FROM nights WHERE repo = ? AND night = ? AND reported = 1").get(repo, night)) return;
+      // A supervisor restart counts once, even if it resumes several changes.
+      db.prepare(`INSERT INTO nights(repo, night, restarts) VALUES (?, ?, ?)
+        ON CONFLICT(repo, night) DO UPDATE SET restarts = restarts + 1`).run(repo, night, jobs.length ? 1 : 0);
+      return { night, jobs };
     }
+    const night = today;
     const base = (await git(repo, ["rev-parse", "refs/heads/main"])).trim();
-    const changes = await captain.pick(repo, base);
+    const changes = await captain.pick(repo, base, () => {
+      writeLog({ agent: "Captain", change: null, step: "pick", result: plainVersion }, { directory });
+    });
     // Persist the whole ranked queue before starting any work, including across UTC midnight.
     db.exec("BEGIN");
     try {
+      db.prepare("INSERT INTO nights(repo, night) VALUES (?, ?)").run(repo, night);
       const insert = db.prepare("INSERT INTO drills(repo, night, sha, base) VALUES (?, ?, ?, ?)");
       for (const { sha } of changes) insert.run(repo, night, sha, base);
       db.exec("COMMIT");
@@ -68,7 +91,28 @@ export function openStore(directory: string) {
       db.exec("ROLLBACK");
       throw error;
     }
-    return pending(repo);
+    return { night, jobs: pending(repo, night) };
+  }
+
+  function morning(repo: string, night: string): MorningReport {
+    const run = db.prepare("SELECT restarts FROM nights WHERE repo = ? AND night = ?").get(repo, night);
+    if (!run) throw new Error("Missing run");
+    const rows = db.prepare(`
+      SELECT d.sha, c.phase, c.state FROM drills d
+      LEFT JOIN checkpoints c ON c.id = (SELECT max(id) FROM checkpoints WHERE drill = d.id)
+      WHERE d.repo = ? AND d.night = ? ORDER BY d.id
+    `).all(repo, night);
+    const changes = rows.map((row) => {
+      if (row.phase !== "finished") throw new Error("Unfinished drill");
+      const { result, reason }: InspectionState = JSON.parse(String(row.state));
+      if (!result) throw new Error("Missing verdict");
+      return { sha: String(row.sha), result, repairReason: reason };
+    });
+    return { night, restarts: Number(run.restarts), changes };
+  }
+
+  function reported(repo: string, night: string) {
+    db.prepare("UPDATE nights SET reported = 1 WHERE repo = ? AND night = ?").run(repo, night);
   }
 
   function lastStart(repo: string) {
@@ -86,5 +130,5 @@ export function openStore(directory: string) {
       .run(job.id, checkpoint.phase, JSON.stringify(checkpoint), JSON.stringify(job.state));
   }
 
-  return { plan, lastStart, start, save, close: () => db.close() };
+  return { plan, lastStart, start, save, morning, reported, close: () => db.close() };
 }

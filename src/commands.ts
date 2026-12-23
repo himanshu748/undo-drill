@@ -13,8 +13,8 @@ export function run(
   const options = { cwd, shell: false, maxBuffer: 16 * 1024 * 1024, timeout, killSignal: "SIGKILL" } as const;
   return new Promise((resolve) => {
     execFile(tool, args, options, (error, stdout, stderr) => {
-      const code = error?.killed ? null : error ? error.code : 0;
-      resolve({ code: typeof code === "number" ? code : null, stdout, stderr });
+      const code = error ? error.code : 0;
+      resolve({ code: !error?.killed && typeof code === "number" ? code : null, stdout, stderr });
     });
   });
 }

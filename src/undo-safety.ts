@@ -27,6 +27,11 @@ function callsSkip(node: ts.Node): boolean {
   return ts.forEachChild(node, callsSkip) ?? false;
 }
 
+function testTitle(node: ts.CallExpression) {
+  const title = node.arguments[0];
+  return title && ts.isStringLiteralLike(title) ? title.text : title?.getText() ?? "";
+}
+
 // Count runnable declarations, not lines: comments, formatting and replacement
 // tests with different titles must not camouflage a removed test.
 function declarations(path: string, source: string) {
@@ -41,9 +46,7 @@ function declarations(path: string, source: string) {
         const modifiers = match[2] ?? "";
         if (/\.only\b/.test(modifiers) || hasOption(node, /^only$/)) focused = true;
         if (/\.(skip|todo|skipIf|runIf)\b/.test(modifiers) || hasOption(node, /^(skip|todo)$/)) return;
-        const title = node.arguments[0];
-        const label = title && ts.isStringLiteralLike(title) ? title.text : title?.getText() ?? "";
-        scope = [...scope, `${match[1]}:${label}`];
+        scope = [...scope, `${match[1]}:${testTitle(node)}`];
         const key = JSON.stringify(scope);
         const suite = match[1] === "describe" || match[1] === "suite";
         if (suite || !node.arguments.some(callsSkip)) active.set(key, (active.get(key) ?? 0) + 1);
@@ -71,7 +74,7 @@ async function scriptsChanged(tree: string, ids: Versions) {
 
 async function testsLost(tree: string, path: string, ids: Versions): Promise<boolean> {
   const [base, candidate, change, parent] = ids;
-  const testFile = /(?:^|\/)(?:__tests__|tests?)\/|(?:^|[./_-])(?:test|spec)\.[^/]+$/i.test(path);
+  const testFile = /(?:^|\/)(?:__tests__|tests?)\//i.test(path) || /(?:^|[./_-])(?:test|spec)\.[^/]+$/i.test(path);
   if (testFile && base && !candidate && !(change && !parent)) return true;
   if (!/\.[cm]?[jt]sx?$/i.test(path)) return false;
 

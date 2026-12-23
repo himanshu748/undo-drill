@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { systemGit } from "./git.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 function fixture(t: TestContext) {
@@ -14,7 +15,7 @@ function fixture(t: TestContext) {
   const repo = join(root, "range");
   const runs = join(root, "runs");
   mkdirSync(repo);
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const git = (...args: string[]) => execFileSync(systemGit, args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Plug Test");
   git("config", "user.email", "plug@example.invalid");
@@ -40,6 +41,7 @@ function fixture(t: TestContext) {
     esac`);
   stub("npm", `[[ $1 == ci ]] || [[ $(cat value) == fixed ]]`);
   stub("tirion", `
+    if [[ $1 == --mode ]]; then echo 'private error' >&2; exit 1; fi
     [[ ! -e value ]] || exit 2
     if [[ ! -e "$root/fixing" ]]; then
       echo partial > value
@@ -126,6 +128,19 @@ test("SIGKILL during fix and after draft creation resumes without repeating comp
   const logs = readdirSync(runs).filter((file) => file.endsWith(".log")).map((file) => read(join("runs", file))).join("");
   assert.match(logs, /resumed from step 3 of 7/);
   assert.match(logs, /verdict \| Repaired/);
+  assert.match(logs, /Captain \| run \| pick \| .*using plain version/);
+  assert.match(logs, /Reporter \| run \| report \| .*using plain version/);
+  assert.doesNotMatch(logs, /private error/);
+  assert.equal(calls.filter((line) => line === "tirion --mode").length, 2);
+  const files = readdirSync(runs).filter((file) => /\.(md|html)$/.test(file));
+  assert.equal(files.length, 2);
+  for (const file of files) {
+    const report = read(join("runs", file));
+    assert.match(report, /1 of 1 can be undone now/);
+    assert.match(report, /Repaired: Verification failed/);
+    assert.match(report, /Restarts during the night(?:\n\n|<\/h2><p>)2/);
+    assert.match(report, /Draft PR #7/);
+  }
   for (const step of ["pick", "rehearse", "retest", "verdict"]) {
     assert.equal(logs.split(`| ${step} | started`).length - 1, 1, step);
   }
@@ -136,8 +151,16 @@ test("the supervisor spaces starts and each workflow has its own two-repair limi
   writeFileSync(join(repo, "other"), "second");
   git("add", "other");
   git("commit", "-qm", "another change");
-  stub("tirion", `echo '{"outcome":{"status":"incomplete"}}'`);
-  await start();
+  stub("tirion", `
+    if [[ $1 == --mode ]]; then
+      echo '{"outcome":{"status":"completed"},"structured_output":{"order":[],"total":9999}}'
+    else
+      echo '{"outcome":{"status":"incomplete"}}'
+    fi`);
+  const output = await start();
+  assert.match(output, /Captain .*using plain version/);
+  assert.match(output, /Reporter .*using plain version/);
+  assert.doesNotMatch(output, /9999/);
   const finished = history().filter(({ checkpoint }) => checkpoint.phase === "finished");
   assert.equal(finished.length, 2);
   assert.ok(Math.abs(finished[1]!.started - finished[0]!.started) >= 300);
@@ -145,4 +168,35 @@ test("the supervisor spaces starts and each workflow has its own two-repair limi
     assert.deepEqual(state.result, { verdict: "Not safe", reason: "Verification failed", attempts: 2 });
   }
   assert.doesNotMatch(read("calls"), /git push|pr create/);
+});
+
+test("the advisers may reorder the queue and report but cannot supply facts", async (t) => {
+  const { start, git, repo, stub, runs, read } = fixture(t);
+  const first = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, "other"), "second");
+  git("add", "other");
+  git("commit", "-qm", "private subject");
+  const second = git("rev-parse", "HEAD");
+  stub("tirion", `
+    [[ $1 == --mode && $2 == ask ]] || exit 1
+    node -e '
+      const args = process.argv.slice(1);
+      const get = flag => args[args.indexOf(flag) + 1];
+      const schema = JSON.parse(get("--output-schema"));
+      const prompt = get("--prompt");
+      if (get("--format") !== "result-json" || prompt.includes("private subject")) process.exit(2);
+      const order = schema.properties.order.items.enum.toReversed();
+      console.log(JSON.stringify({outcome:{status:"completed"}, structured_output:{order}, answer:"9999 ready"}));
+    ' -- "$@"`);
+  const output = await start();
+  assert.doesNotMatch(output, /plain version|9999/);
+  const picks = output.split("\n").filter((line) => line.includes("| pick | started"));
+  assert.ok(picks[0]?.includes(first));
+  assert.ok(picks[1]?.includes(second));
+  const name = readdirSync(runs).find((file) => file.endsWith(".md"))!;
+  const report = read(join("runs", name));
+  assert.match(report, /0 of 2 can be undone now/);
+  assert.match(report, /Not checked: Tirion unavailable or timed out/);
+  assert.doesNotMatch(report, /9999|private subject/);
+  assert.ok(report.indexOf(second.slice(0, 7)) < report.indexOf(first.slice(0, 7)));
 });

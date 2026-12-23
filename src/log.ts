@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { crew } from "./crew.ts";
 import { verdicts, type Agent, type Step } from "./types.ts";
 
-const results = ["started", "passed", "failed", "skipped", "timed out", ...verdicts] as const;
+export const plainVersion = "Tirion unavailable or invalid, using plain version";
+const results = ["started", "passed", "failed", "skipped", "timed out", plainVersion, ...verdicts] as const;
 const istOffsetMs = 330 * 60_000;
 
 export type LogEvent = { readonly change: string | null } & (
