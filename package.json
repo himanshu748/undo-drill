@@ -16,10 +16,10 @@
   "dependencies": {
     "@future-agi/omega-core": "latest",
     "@future-agi/omega-memory": "latest",
-    "@future-agi/omega-sdk": "latest"
+    "@future-agi/omega-sdk": "latest",
+    "typescript": "^5.9.3"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "typescript": "^5.9.3"
+    "@types/node": "^22.0.0"
   }
 }

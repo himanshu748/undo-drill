@@ -30,14 +30,18 @@ async function revert(tree: string, sha: string): Promise<Rehearsal> {
   return { status: "conflict", files: unmerged.split("\0").filter(Boolean) };
 }
 
-export async function rehearse(repo: string, sha: string): Promise<Rehearsal> {
+export async function withRehearsal<T>(
+  repo: string,
+  sha: string,
+  use: (tree: string, result: Rehearsal) => Promise<T>,
+): Promise<T> {
   if (!/^[0-9a-f]{7,64}$/i.test(sha)) throw new TypeError("Expected a commit ID");
   const tree = await mkdtemp(join(tmpdir(), "undo-drill-"));
   let attached = false;
   try {
     await git(repo, ["worktree", "add", "--detach", tree, "refs/heads/main"]);
     attached = true;
-    return await revert(tree, sha);
+    return await use(tree, await revert(tree, sha));
   } finally {
     // A staged revert, conflicts and installed dependencies all leave a dirty tree.
     if (attached) await git(repo, ["worktree", "remove", "--force", tree]);
@@ -45,4 +49,8 @@ export async function rehearse(repo: string, sha: string): Promise<Rehearsal> {
   }
 }
 
-export const rehearser = { name: "Rehearser", steps: ["rehearse"], rehearse } as const;
+export function rehearse(repo: string, sha: string): Promise<Rehearsal> {
+  return withRehearsal(repo, sha, async (_tree, result) => result);
+}
+
+export const rehearser = { name: "Rehearser", steps: ["rehearse"], rehearse, withRehearsal } as const;

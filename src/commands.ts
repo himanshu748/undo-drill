@@ -7,10 +7,13 @@ interface CommandResult {
   readonly stderr: string;
 }
 
-export function run(cwd: string, tool: "git" | "npm", args: string[]): Promise<CommandResult> {
+export function run(
+  cwd: string, tool: "git" | "npm" | "gh", args: string[], timeout = 600_000,
+): Promise<CommandResult> {
+  const options = { cwd, shell: false, maxBuffer: 16 * 1024 * 1024, timeout, killSignal: "SIGKILL" } as const;
   return new Promise((resolve) => {
-    execFile(tool, args, { cwd, shell: false, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      const code = error ? error.code : 0;
+    execFile(tool, args, options, (error, stdout, stderr) => {
+      const code = error?.killed ? null : error ? error.code : 0;
       resolve({ code: typeof code === "number" ? code : null, stdout, stderr });
     });
   });
