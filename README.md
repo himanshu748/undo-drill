@@ -67,3 +67,16 @@ After `npm ci`, run `npm run plug-test`. It uses temporary Git repositories, a l
 - The crew publishes only `undo/<short-sha>` branches to the range. It never merges, deploys, rolls back production data or changes the original DevSwarm repository.
 - A passing result applies to the rehearsed revision. Review the draft and recheck it against current `main` before using it. A worktree is not a security boundary: the range's install and verification scripts run locally.
 - Tirion was used for the code, Claude for the spec and prompts, and GitHub Codespaces for the run. The crew uses TypeScript, Node.js, Omega, SQLite, Git, GitHub CLI and SonarQube Cloud. See [SPEC.md](SPEC.md) for the design and [LICENSE](LICENSE) for the MIT license.
+
+## Dec 23, 2026 live run
+
+The frozen application commit was `b042b35a05b1eacf855cf7af55ca8df4c30350af`. The actual log records 715 events from 09:24:04 IST to 15:54:48 IST (6h 30m 44s). The queue contains 40 distinct revisions: 23 Ready, 7 Not safe, 10 Not checked, and no successful Tirion repairs. All 23 ready results link to draft PRs; none were merged. The supervisor recorded no restarts during the live run.
+
+- [Timestamped run log](runs/night-2026-12-23/2026-12-23.log)
+- [Structured events](runs/night-2026-12-23/2026-12-23.jsonl)
+- [Morning report](runs/night-2026-12-23/2026-12-23.md)
+- [SonarQube Cloud main gate](https://sonarcloud.io/summary/new_code?id=himanshu748_undo-drill&branch=main)
+
+Live repair attempts failed closed when a secure Tirion environment was unavailable or verification failed; no unsafe fallback was used. The separate crash demo uses actual process termination and restart, with simulated external tools and local Git, expanded startup wait, and diagnostic instrumentation. It is not a restart of this live run.
+
+Additional AI tooling: Codex orchestrated the genuine Tirion build prompts, independently verified results, and prepared the demonstration and evidence packaging.
