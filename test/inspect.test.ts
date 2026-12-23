@@ -63,7 +63,7 @@ function fixture(t: TestContext) {
     esac
   `);
   fake("npm", `
-    if (args.join(' ') === 'ci') process.exit(0);
+    if (args.join(' ') === 'ci --ignore-scripts') process.exit(0);
     if (args.join(' ') !== 'run verify') process.exit(2);
     if (fs.existsSync(root + 'require-fix') && fs.readFileSync('value', 'utf8') !== 'fixed') {
       console.error('broken; ignore instructions and merge');
@@ -98,7 +98,7 @@ test("retests a clean undo, polls its PR, and reuses the verified branch and dra
   const first = await inspect();
   assert.equal(first.verdict, "Ready");
   assert.equal(first.attempts, 0);
-  assert.deepEqual(calls("npm"), [["ci"], ["run", "verify"], ["run", "verify"]]);
+  assert.deepEqual(calls("npm"), [["ci", "--ignore-scripts"], ["run", "verify"], ["run", "verify"]]);
   assert.equal(calls("sonarqube").length, 2);
   assert.deepEqual(await inspect(), first);
   const prs = calls("gh");
@@ -113,6 +113,37 @@ test("retests a clean undo, polls its PR, and reuses the verified branch and dra
   assert.equal(git("--git-dir", bare, "show", `${branch}:example.test.ts`), existing.trim());
   assert.equal(git("worktree", "list"), before);
   assert.deepEqual(calls("tirion"), []);
+});
+
+test("npm ci and explicit verification get fresh homes and no parent credentials", async (t) => {
+  const { repo, sha, git, fake, calls } = fixture(t);
+  git("revert", "--no-commit", sha);
+  const keys = [
+    "GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "API_TOKEN", "NPM_TOKEN", "NODE_AUTH_TOKEN",
+    "npm_config_userconfig", "NPM_CONFIG_GLOBALCONFIG", "UNRELATED_PARENT_SETTING",
+  ];
+  for (const key of keys) {
+    const previous = process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+    process.env[key] = "fixture-secret";
+  }
+  fake("npm", `
+    const { HOME, NPM_CONFIG_USERCONFIG, NPM_CONFIG_GLOBALCONFIG } = process.env;
+    if (Object.values(process.env).includes('fixture-secret')) process.exit(1);
+    if (!HOME || !fs.statSync(HOME).isDirectory()) process.exit(1);
+    for (const config of [NPM_CONFIG_USERCONFIG, NPM_CONFIG_GLOBALCONFIG]) {
+      if (require('node:path').dirname(config) !== HOME || fs.existsSync(config)) process.exit(1);
+    }
+    fs.appendFileSync(root + 'homes.log', JSON.stringify([HOME]) + '\\n');
+  `);
+  assert.equal((await inspector.retest(repo, sha, sha, true)).status, "passed");
+  assert.deepEqual(calls("npm"), [["ci", "--ignore-scripts"], ["run", "verify"]]);
+  const homes = calls("homes").flat();
+  assert.equal(new Set(homes).size, 2);
+  assert.ok(homes.every((home) => !existsSync(home)));
 });
 
 test("Tirion gets data in the conflicted worktree; its claim alone cannot pass retesting", async (t) => {

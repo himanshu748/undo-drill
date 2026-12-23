@@ -37,8 +37,9 @@ function repository(t: TestContext) {
   return { repo, git, commit, rehearse };
 }
 
-// A dependency-free install writes a marker that verification requires.
+// The explicit verify script must run, but the install hook must not.
 const project = {
+  ".npmrc": "offline=true\naudit=false\nupdate-notifier=false\n",
   "package.json": JSON.stringify({
     name: "fixture",
     scripts: { postinstall: "node install.cjs", verify: "node verify.cjs" },
@@ -48,7 +49,7 @@ const project = {
   "verify.cjs": `
     const assert = require("node:assert/strict");
     const read = (path) => require("node:fs").readFileSync(path, "utf8");
-    assert.equal(read("installed"), "yes");
+    assert.equal(require("node:fs").existsSync("installed"), false);
     assert.equal(read("value"), "old");
   `,
   value: "old",
@@ -123,7 +124,7 @@ test("counts and reverts a merge relative to parent one, not its topic commits",
 
 test("a failed install is not a failed test or a pass", async (t) => {
   const { commit, rehearse } = repository(t);
-  commit({ ...project, "install.cjs": "process.exit(1);" });
+  commit({ ...project, "package-lock.json": "invalid lockfile" });
   const sha = commit({ value: "new" });
   assert.deepEqual(await rehearse(sha), { status: "not checked", step: "npm ci" });
 });
